@@ -7,14 +7,16 @@ app = Flask(__name__)
 @app.route("/", methods=["GET", "POST"])
 def home():
     result = None
+    error = None
 
     if request.method == "POST":
         url = request.form.get("url", "").strip()
-
         if url:
             result = analyze_url(url)
+        else:
+            error = "Please enter a URL to check."
 
-    return render_template("index.html", result=result)
+    return render_template("index.html", result=result, error=error)
 
 
 if __name__ == "__main__":
