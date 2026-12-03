@@ -71,9 +71,6 @@ button:hover {
     background: #444;
 }
 
-
-/* Result box */
-
 .result {
     margin-top: 30px;
     padding: 25px;
@@ -92,9 +89,6 @@ button:hover {
 .score {
     color: #666;
 }
-
-
-/* Result colors */
 
 .safe {
     background: #f0fdf4;
@@ -123,9 +117,6 @@ button:hover {
     color: #dc2626;
 }
 
-
-/* Risk score bar */
-
 .score-bar {
     height: 10px;
     background: #e5e7eb;
@@ -139,9 +130,6 @@ button:hover {
     background: #222;
     border-radius: 10px;
 }
-
-
-/* Reasons */
 
 .reasons h3 {
     margin-bottom: 15px;
@@ -162,9 +150,6 @@ button:hover {
 .safe-message {
     color: #15803d;
 }
-
-
-/* How it works */
 
 .how-it-works {
     margin-top: 35px;
@@ -207,9 +192,6 @@ button:hover {
     line-height: 1.4;
 }
 
-
-/* Disclaimer */
-
 .disclaimer {
     margin-top: 25px;
     font-size: 12px;
@@ -217,11 +199,7 @@ button:hover {
     text-align: center;
 }
 
-
-/* Mobile */
-
 @media (max-width: 600px) {
-
     .container {
         padding: 25px;
     }
