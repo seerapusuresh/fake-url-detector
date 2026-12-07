@@ -83,11 +83,19 @@ button:hover {
 }
 
 .result h2 {
+    margin-bottom: 6px;
+}
+
+.checked-url {
+    font-size: 13px;
+    color: #444;
+    word-break: break-all;
     margin-bottom: 8px;
 }
 
 .score {
-    color: #666;
+    color: #555;
+    font-size: 14px;
 }
 
 .safe {
@@ -121,7 +129,7 @@ button:hover {
     height: 10px;
     background: #e5e7eb;
     border-radius: 10px;
-    margin: 20px 0 25px;
+    margin: 18px 0 22px;
     overflow: hidden;
 }
 
@@ -129,11 +137,24 @@ button:hover {
     height: 100%;
     background: #222;
     border-radius: 10px;
+    transition: width 0.3s ease;
+}
+
+.fill-safe {
+    background: #16a34a;
+}
+
+.fill-suspicious {
+    background: #ea580c;
+}
+
+.fill-malicious {
+    background: #dc2626;
 }
 
 .reasons h3 {
-    margin-bottom: 15px;
-    font-size: 18px;
+    margin-bottom: 12px;
+    font-size: 17px;
 }
 
 .reasons ul {
@@ -143,12 +164,14 @@ button:hover {
 .reasons li {
     display: flex;
     gap: 8px;
-    padding: 7px 0;
-    line-height: 1.4;
+    padding: 6px 0;
+    line-height: 1.45;
+    font-size: 14px;
 }
 
 .safe-message {
     color: #15803d;
+    font-size: 14px;
 }
 
 .how-it-works {
