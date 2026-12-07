@@ -4,9 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-
     <title>Fake URL Detector</title>
-
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 
@@ -16,25 +14,22 @@
 
         <div class="header">
             <h1>Fake URL Detector</h1>
-
             <p class="subtitle">
                 Check whether a URL is safe, non-existent, modified, or suspicious
             </p>
         </div>
 
         <form method="POST">
-
             <input
                 type="text"
                 name="url"
-                placeholder="Enter a URL..."
+                value="{{ result.url if result else '' }}"
+                placeholder="Enter a URL (e.g., https://example.com)..."
                 required
             >
-
             <button type="submit">
                 Check URL
             </button>
-
         </form>
 
         {% if error %}
@@ -46,7 +41,6 @@
         {% endif %}
 
         {% if result %}
-
         <div class="result
             {% if result.result == 'Looks Safe' %}
                 safe
@@ -58,109 +52,94 @@
         ">
 
             <div class="result-header">
-
                 <h2>{{ result.result }}</h2>
-
+                <p class="checked-url">{{ result.url }}</p>
                 <p class="score">
                     Risk Score: <strong>{{ result.score }}/10</strong> | Domain Status: <strong>{{ result.dns_status }}</strong>
                 </p>
-
             </div>
 
             <div class="score-bar">
-
                 <div
-                    class="score-fill"
+                    class="score-fill
+                    {% if result.result == 'Looks Safe' %}
+                        fill-safe
+                    {% elif result.result == 'Suspicious' %}
+                        fill-suspicious
+                    {% else %}
+                        fill-malicious
+                    {% endif %}"
                     style="width: {{ result.score * 10 }}%;"
                 ></div>
-
             </div>
 
             {% if result.reasons %}
-
             <div class="reasons">
-
                 <h3>Why is this URL flagged?</h3>
-
                 <ul>
-
                     {% for reason in result.reasons %}
-
                     <li>
                         <span>⚠️</span>
-                        {{ reason }}
+                        <span>{{ reason }}</span>
                     </li>
-
                     {% endfor %}
-
                 </ul>
-
             </div>
-
             {% else %}
-
             <div class="reasons">
-
                 <h3>Analysis</h3>
-
                 <p class="safe-message">
-                    ✅ No major suspicious patterns detected.
+                    ✅ Valid format, active DNS resolution, and no suspicious or malicious patterns detected.
                 </p>
-
             </div>
-
             {% endif %}
 
         </div>
-
         {% endif %}
 
         <div class="how-it-works">
 
             <h3>How it works</h3>
-
             <p>
-                The detector checks domain existence, known safe/bad lists, lookalike domains, and common phishing patterns.
+                The detector validates URL syntax, checks live DNS domain existence, detects random gibberish strings, and scans for phishing patterns.
             </p>
 
             <div class="checks">
-
                 <div>
                     <strong>Domain Existence</strong>
-                    <span>Checks if the domain resolves online via DNS.</span>
+                    <span>Checks if the domain resolves online via live DNS.</span>
                 </div>
 
                 <div>
-                    <strong>Large URL Lists</strong>
-                    <span>Compares against safe and bad URL/domain lists.</span>
+                    <strong>Format &amp; TLD Check</strong>
+                    <span>Catches malformed syntax and unknown/fake domain extensions.</span>
                 </div>
 
                 <div>
-                    <strong>Lookalike Domains</strong>
-                    <span>Spots modified or misspelled brand domains.</span>
+                    <strong>Lookalike &amp; Random Text</strong>
+                    <span>Spots brand spoofing and random gibberish in the middle.</span>
                 </div>
 
                 <div>
                     <strong>IP &amp; @ Symbol</strong>
-                    <span>Flags raw IP addresses and @ redirect tricks.</span>
+                    <span>Flags raw IP addresses and @ redirect masking tricks.</span>
                 </div>
 
                 <div>
-                    <strong>Keywords &amp; Shorteners</strong>
-                    <span>Looks for phishing terms and short link services.</span>
+                    <strong>Keywords &amp; Payloads</strong>
+                    <span>Detects phishing lure words and direct .apk/.exe links.</span>
                 </div>
 
                 <div>
                     <strong>URL Structure</strong>
-                    <span>Checks unusually long URLs and excess subdomains.</span>
+                    <span>Checks unencrypted HTTP, excessive length, and subdomains.</span>
                 </div>
-
             </div>
 
         </div>
 
         <p class="disclaimer">
-            This tool uses rule-based and list checks and cannot guarantee that a website is safe.
+            This tool uses multi-layer heuristic and DNS checks and cannot guarantee that a website is completely safe.
         </p>
 
     </div>
