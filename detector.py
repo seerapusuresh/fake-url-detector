@@ -1,251 +1,304 @@
-from difflib import SequenceMatcher
-from pathlib import Path
+import math
 import re
 import socket
 from urllib.parse import urlparse
 
-BASE_DIR = Path(__file__).resolve().parent
-DATA_DIR = BASE_DIR / "data"
-
-DEFAULT_SAFE_DOMAINS = {
-    "google.com",
-    "www.google.com",
-    "youtube.com",
-    "www.youtube.com",
-    "github.com",
-    "wikipedia.org",
-    "microsoft.com",
-    "apple.com",
-    "amazon.com",
-    "amazon.in",
-    "sbi.co.in",
-    "onlinesbi.sbi",
-    "hdfcbank.com",
-    "icicibank.com",
-    "npci.org.in",
-    "india.gov.in",
+# Trusted root domains (exact match or direct subdomain only)
+TRUSTED_DOMAINS = {
+    "google.com", "youtube.com", "gmail.com", "github.com", "microsoft.com",
+    "apple.com", "amazon.in", "amazon.com", "sbi.co.in", "onlinesbi.sbi",
+    "hdfcbank.com", "icicibank.com", "axisbank.com", "paytm.com", "phonepe.com",
+    "npci.org.in", "gov.in", "nic.in", "wikipedia.org", "linkedin.com",
+    "render.com", "pythonanywhere.com"
 }
 
-DEFAULT_BAD_DOMAINS = {
-    "free-gift-login-verify.xyz",
-    "secure-bank-update-alert.tk",
-    "account-suspended-verify.ml",
+# Brand names commonly spoofed by attackers
+SPOOFED_BRANDS = {
+    "google", "gmail", "youtube", "paypal", "amazon", "microsoft", "apple",
+    "netflix", "instagram", "facebook", "whatsapp", "sbi", "onlinesbi",
+    "hdfc", "icici", "axis", "paytm", "phonepe", "gpay", "bhim", "upi",
+    "irctc", "epfo", "aadhaar", "pan", "parivahan", "echallan"
 }
 
-BRAND_BASES = [
-    "google",
-    "youtube",
-    "github",
-    "wikipedia",
-    "microsoft",
-    "apple",
-    "amazon",
-    "paypal",
-    "instagram",
-    "whatsapp",
-    "facebook",
-    "netflix",
-    "onlinesbi",
-    "hdfcbank",
-    "icicibank",
-]
-
-SUSPICIOUS_KEYWORDS = [
-    "login",
-    "verify",
-    "verification",
-    "password",
-    "account",
-    "secure",
-    "update",
-    "confirm",
-    "bank",
-    "free",
-    "prize",
-    "winner",
-    "kyc",
-    "wallet",
-]
-
-SHORTENERS = {
-    "bit.ly",
-    "tinyurl.com",
-    "t.co",
-    "goo.gl",
-    "ow.ly",
-    "is.gd",
-    "cutt.ly",
-    "rb.gy",
+# Harmful / phishing lure keywords
+SUSPICIOUS_KEYWORDS = {
+    "login", "signin", "verify", "verification", "update", "kyc", "suspend",
+    "suspended", "blocked", "unblock", "unlock", "secure", "security",
+    "account", "banking", "wallet", "refund", "cashback", "reward", "bonus",
+    "prize", "lottery", "free", "offer", "challan", "fine", "urgent",
+    "alert", "confirm", "password", "otp", "pin", "cvv", "download",
+    "apk", "exe", "install", "support", "helpdesk", "admin", "webscr"
 }
 
+# TLDs heavily abused in phishing & disposable scam sites
+HIGH_RISK_TLDS = {
+    "tk", "ml", "ga", "cf", "gq", "xyz", "top", "club", "online", "site",
+    "website", "icu", "buzz", "click", "link", "work", "loan", "win",
+    "bid", "stream", "download", "zip", "mov", "rest", "fit", "cam"
+}
 
-def _load_list(file_path: Path) -> set[str]:
-    loaded = set()
-    if file_path.exists() and file_path.is_file():
-        with file_path.open("r", encoding="utf-8", errors="ignore") as f:
-            for line in f:
-                item = line.strip().lower()
-                if not item or item.startswith("#"):
-                    continue
-                if "://" in item:
-                    host = (urlparse(item).hostname or "").strip(".")
-                    if host:
-                        loaded.add(host)
-                    loaded.add(item)
-                else:
-                    loaded.add(item.strip("/"))
-    return loaded
+# Valid standard TLDs (catches fake/unexisting extensions like .abc123 or .fakeurl)
+COMMON_VALID_TLDS = {
+    "com", "org", "net", "edu", "gov", "mil", "int", "in", "co", "io",
+    "ai", "app", "dev", "me", "us", "uk", "ca", "au", "de", "jp", "fr",
+    "info", "biz", "tech", "store", "cloud", "pro", "live", "news", "edu",
+    "ac", "nic", "res", "sbi"
+} | HIGH_RISK_TLDS
 
 
-SAFE_LIST = DEFAULT_SAFE_DOMAINS | _load_list(DATA_DIR / "safe_urls.txt")
-BAD_LIST = DEFAULT_BAD_DOMAINS | _load_list(DATA_DIR / "bad_urls.txt")
+def calculate_entropy(text: str) -> float:
+    """Calculates Shannon entropy to detect random strings like 'x9k2m8q'."""
+    if not text:
+        return 0.0
+    freq = {}
+    for ch in text:
+        freq[ch] = freq.get(ch, 0) + 1
+    length = len(text)
+    return -sum((count / length) * math.log2(count / length) for count in freq.values())
 
 
-def _get_base_domain_name(hostname: str) -> str:
-    parts = [p for p in hostname.split(".") if p]
-    if len(parts) >= 2:
-        if parts[-2] in {"co", "com", "org", "net", "gov", "edu", "ac"} and len(parts) >= 3:
-            return parts[-3]
-        return parts[-2]
-    return hostname
+def has_random_gibberish(label: str) -> bool:
+    """Detects random words/characters in domain labels."""
+    clean = re.sub(r"[^a-zA-Z0-9]", "", label).lower()
+    if len(clean) < 5:
+        return False
+
+    # 1. High Shannon entropy on medium/long labels indicates random generation
+    if len(clean) >= 7 and calculate_entropy(clean) > 3.65:
+        return True
+
+    # 2. Excessive consonant streaks (e.g., 'xqzvtr' has 6 consonants in a row)
+    if re.search(r"[bcdfghjklmnpqrstvwxyz]{5,}", clean):
+        return True
+
+    # 3. Heavy alternating letters & digits inside a single word (e.g., 'a1b9x4z')
+    digit_count = sum(c.isdigit() for c in clean)
+    if digit_count >= 3 and digit_count / len(clean) >= 0.35:
+        return True
+
+    return False
 
 
-def _check_dns(hostname: str) -> tuple[bool, str]:
-    if not hostname:
-        return False, "Missing domain name"
+def is_ip_address(host: str) -> bool:
+    """Checks if hostname is a raw IPv4 or IPv6 address."""
+    ipv4_pattern = r"^(\d{1,3}\.){3}\d{1,3}$"
+    if re.match(ipv4_pattern, host):
+        return True
+    if ":" in host:  # IPv6
+        return True
+    return False
+
+
+def check_dns_exists(host: str) -> bool:
+    """Checks if the domain resolves via DNS. Returns False if nonexistent."""
     try:
-        socket.setdefaulttimeout(2.0)
-        socket.getaddrinfo(hostname, None)
-        return True, "Active (DNS resolved)"
-    except socket.gaierror:
-        return False, "Does not exist (DNS lookup failed)"
-    except TimeoutError:
-        return False, "DNS check timed out"
-    except OSError:
-        return False, "Could not verify domain via DNS"
+        socket.setdefaulttimeout(2.5)
+        socket.getaddrinfo(host, None)
+        return True
+    except (socket.gaierror, socket.timeout, UnicodeError, OSError):
+        return False
 
 
-def analyze_url(url: str) -> dict:
+def get_registered_domain(host: str) -> str:
+    """Extracts root domain (handles two-part TLDs like .co.in, .gov.in)."""
+    parts = host.split(".")
+    if len(parts) >= 3 and parts[-2] in {"co", "gov", "nic", "ac", "org", "net", "edu"} and len(parts[-1]) == 2:
+        return ".".join(parts[-3:])
+    if len(parts) >= 2:
+        return ".".join(parts[-2:])
+    return host
+
+
+def analyze_url(raw_url: str) -> dict:
+    """
+    Analyzes a URL and returns a structured verdict:
+    {
+        'url': str,
+        'status': 'SAFE' | 'SUSPICIOUS' | 'FAKE / MALICIOUS',
+        'risk_score': int (0-100),
+        'reasons': list[str]
+    }
+    """
     reasons = []
     score = 0
-    raw_input = url.strip()
 
-    if not re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", raw_input):
-        normalized_url = "https://" + raw_input
+    if not raw_url or not isinstance(raw_url, str):
+        return {
+            "url": str(raw_url),
+            "status": "FAKE / MALICIOUS",
+            "risk_score": 100,
+            "reasons": ["Empty or invalid URL input."]
+        }
+
+    url = raw_url.strip()
+
+    # Check for whitespace or illegal characters inside URL
+    if " " in url:
+        return {
+            "url": url,
+            "status": "FAKE / MALICIOUS",
+            "risk_score": 100,
+            "reasons": ["Invalid URL format: contains spaces."]
+        }
+
+    # Check explicit scheme
+    has_explicit_scheme = bool(re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", url))
+    if has_explicit_scheme:
+        scheme = url.split("://", 1)[0].lower()
+        if scheme not in {"http", "https"}:
+            return {
+                "url": url,
+                "status": "FAKE / MALICIOUS",
+                "risk_score": 100,
+                "reasons": [f"Unsupported or dangerous URI scheme: '{scheme}://'."]
+            }
+        parsed_target = url
     else:
-        normalized_url = raw_input
+        parsed_target = "http://" + url
 
-    parsed = urlparse(normalized_url)
-    hostname = (parsed.hostname or "").lower().strip(".")
-    url_lower = normalized_url.lower()
-
-    if not hostname or "." not in hostname:
+    try:
+        parsed = urlparse(parsed_target)
+    except Exception:
         return {
-            "url": normalized_url,
-            "result": "Potentially Malicious",
-            "score": 10,
-            "dns_status": "Invalid domain format",
-            "reasons": ["Entered text does not contain a valid domain name."],
+            "url": url,
+            "status": "FAKE / MALICIOUS",
+            "risk_score": 100,
+            "reasons": ["Malformed URL structure that cannot be parsed."]
         }
 
-    # 1. Direct check against known bad URLs/domains (supports lakhs of entries in O(1))
-    if url_lower in BAD_LIST or hostname in BAD_LIST:
-        dns_ok, dns_msg = _check_dns(hostname)
+    # Detect '@' credential/redirect obfuscation (e.g., https://google.com@phishing.com)
+    if "@" in parsed.netloc:
+        score += 55
+        reasons.append("Contains '@' symbol in authority section (classic URL masking trick).")
+
+    host = (parsed.hostname or "").lower().strip(".")
+    if not host or "." not in host:
         return {
-            "url": normalized_url,
-            "result": "Potentially Malicious",
-            "score": 9,
-            "dns_status": dns_msg if dns_ok else "Unresolved / Inactive",
-            "reasons": ["Found directly in the known bad URL/domain list."],
+            "url": url,
+            "status": "FAKE / MALICIOUS",
+            "risk_score": 100,
+            "reasons": ["Invalid or nonexistent domain format (missing valid domain/TLD)."]
         }
 
-    # 2. Check if the domain actually exists on the internet
-    dns_exists, dns_message = _check_dns(hostname)
-    if not dns_exists:
+    # Validate domain label characters & structure
+    labels = host.split(".")
+    if any(not lbl or len(lbl) > 63 or not re.match(r"^[a-z0-9-]+$", lbl) or lbl.startswith("-") or lbl.endswith("-") for lbl in labels):
         return {
-            "url": normalized_url,
-            "result": "Non-Existent / Suspicious",
-            "score": 8,
-            "dns_status": dns_message,
-            "reasons": [
-                "Domain does not exist or could not be resolved (possible fake, expired, or mistyped URL)."
-            ],
+            "url": url,
+            "status": "FAKE / MALICIOUS",
+            "risk_score": 100,
+            "reasons": ["Malformed domain syntax (invalid characters or misplaced hyphens)."]
         }
 
-    is_known_safe = hostname in SAFE_LIST or hostname.removeprefix("www.") in SAFE_LIST
-    base_name = _get_base_domain_name(hostname)
-
-    # 3. Check for modified / lookalike brand domains
-    if not is_known_safe:
-        for brand in BRAND_BASES:
-            if base_name == brand:
-                continue
-            similarity = SequenceMatcher(None, base_name, brand).ratio()
-            if similarity >= 0.78:
-                reasons.append(
-                    f"Domain '{base_name}' looks like a modified/lookalike version of '{brand}'"
-                )
-                score += 4
-                break
-            if len(brand) >= 5 and brand in hostname:
-                reasons.append(
-                    f"Includes brand name '{brand}' inside a different domain ('{hostname}')"
-                )
-                score += 3
-                break
-
-    # 4. Check for IP address
-    if re.match(r"^\d{1,3}(\.\d{1,3}){3}$", hostname):
-        reasons.append("Uses an IP address instead of a domain name")
-        score += 3
-
-    # 5. Check @ symbol
-    if "@" in normalized_url:
-        reasons.append("Contains an @ symbol, which can hide the real destination")
-        score += 3
-
-    # 6. Check URL length
-    if len(normalized_url) > 100:
-        reasons.append("URL is unusually long")
-        score += 1
-
-    # 7. Check suspicious keywords (word-level match)
-    if not is_known_safe:
-        found_keywords = [
-            kw for kw in SUSPICIOUS_KEYWORDS if re.search(rf"\b{re.escape(kw)}\b", url_lower)
-        ]
-        if found_keywords:
-            reasons.append(
-                "Contains suspicious keyword(s): " + ", ".join(found_keywords)
-            )
-            score += min(len(found_keywords), 3)
-
-    # 8. Check URL shorteners
-    if hostname in SHORTENERS:
-        reasons.append("Uses a URL shortening service")
-        score += 2
-
-    # 9. Check excessive subdomains
-    if len(hostname.split(".")) > 4:
-        reasons.append("Contains an unusually large number of subdomains")
-        score += 2
-
-    if is_known_safe and score == 0:
-        score = 0
-        result = "Looks Safe"
+    # Check if IP address is used instead of domain
+    if is_ip_address(host):
+        score += 50
+        reasons.append("Uses a raw IP address instead of a registered domain name.")
     else:
-        score = min(score, 10)
-        if score >= 5:
-            result = "Potentially Malicious"
-        elif score >= 2:
-            result = "Suspicious"
+        tld = labels[-1]
+        if tld not in COMMON_VALID_TLDS or tld.isdigit():
+            return {
+                "url": url,
+                "status": "FAKE / MALICIOUS",
+                "risk_score": 100,
+                "reasons": [f"Unknown or nonexistent top-level domain (.{tld})."]
+            }
+
+        if tld in HIGH_RISK_TLDS:
+            score += 25
+            reasons.append(f"Uses a high-risk / frequently abused TLD (.{tld}).")
+
+    # Whitelist fast-pass for exact trusted root domains
+    root_domain = get_registered_domain(host)
+    if root_domain in TRUSTED_DOMAINS and "@" not in parsed.netloc:
+        # Still check path for dangerous executable payloads
+        if re.search(r"\.(exe|apk|bat|scr|vbs|ps1)$", parsed.path.lower()):
+            score += 45
+            reasons.append("Trusted domain path points directly to an executable file.")
         else:
-            result = "Looks Safe"
+            return {
+                "url": url,
+                "status": "SAFE",
+                "risk_score": 0,
+                "reasons": [f"Verified trusted domain ({root_domain})."]
+            }
+
+    # 1. Live DNS check (catches nonexistent / unregistered domains)
+    if not is_ip_address(host):
+        dns_ok = check_dns_exists(host)
+        if not dns_ok:
+            score += 65
+            reasons.append("Domain does not exist or fails DNS resolution (unregistered/dead domain).")
+
+    # 2. HTTP without TLS encryption
+    if has_explicit_scheme and parsed.scheme == "http":
+        score += 15
+        reasons.append("Uses unencrypted HTTP instead of HTTPS.")
+
+    # 3. Excessive subdomains (e.g., login.secure.verify.example.com)
+    if len(labels) >= 4 and not is_ip_address(host):
+        score += 20
+        reasons.append(f"Excessive subdomain depth ({len(labels)} levels).")
+
+    # 4. Multiple hyphens in domain (common in generated scam URLs)
+    if host.count("-") >= 2:
+        score += 20
+        reasons.append("Multiple hyphens detected in domain name.")
+
+    # 5. Random gibberish / high-entropy strings in the middle of the domain
+    domain_body_labels = labels[:-1] if len(labels) > 1 else labels
+    for lbl in domain_body_labels:
+        if has_random_gibberish(lbl):
+            score += 35
+            reasons.append(f"Random or high-entropy gibberish string detected in domain ('{lbl}').")
+            break
+
+    # 6. Brand spoofing / typosquatting check
+    for brand in SPOOFED_BRANDS:
+        if brand in host and brand not in root_domain.split(".")[0]:
+            score += 45
+            reasons.append(f"Potential brand impersonation: '{brand}' appears in subdomain of '{root_domain}'.")
+            break
+        elif brand in root_domain and root_domain not in TRUSTED_DOMAINS:
+            score += 40
+            reasons.append(f"Suspicious lookalike domain referencing '{brand}' ({root_domain}).")
+            break
+
+    # 7. Harmful / phishing keywords in domain or URL path
+    full_inspect = f"{host}{parsed.path}?{parsed.query}".lower()
+    tokens = set(re.split(r"[^a-z0-9]+", full_inspect))
+    matched_keywords = sorted(tokens.intersection(SUSPICIOUS_KEYWORDS))
+    if matched_keywords:
+        kw_points = min(40, 15 * len(matched_keywords))
+        score += kw_points
+        reasons.append(f"Contains suspicious/harmful keywords: {', '.join(matched_keywords)}.")
+
+    # 8. Direct executable / payload extension in path
+    if re.search(r"\.(exe|apk|bat|cmd|scr|vbs|js|jar|msi|ps1)(\?|$)", parsed.path.lower()):
+        score += 45
+        reasons.append("URL points directly to a potentially harmful executable/installer file.")
+
+    # 9. URL shorteners hiding true destination
+    shorteners = {"bit.ly", "tinyurl.com", "t.co", "goo.gl", "ow.ly", "is.gd", "buff.ly", "cutt.ly", "rb.gy"}
+    if root_domain in shorteners:
+        score += 30
+        reasons.append("Uses a URL shortener that masks the final destination.")
+
+    # Cap score at 100 and classify
+    score = min(100, score)
+
+    if score >= 50:
+        status = "FAKE / MALICIOUS"
+    elif score >= 25:
+        status = "SUSPICIOUS"
+    else:
+        status = "SAFE"
+        if not reasons:
+            reasons.append("Valid domain format, resolves via DNS, and no malicious patterns detected.")
 
     return {
-        "url": normalized_url,
-        "result": result,
-        "score": score,
-        "dns_status": dns_message,
-        "reasons": reasons,
+        "url": url,
+        "status": status,
+        "risk_score": score,
+        "reasons": reasons
     }
